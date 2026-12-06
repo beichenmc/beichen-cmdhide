@@ -1,0 +1,18 @@
+# cmdhide — per-group command hiding, customizable plugin list reply, and operator allow-list.
+# Config: plugins/cmdhide/config.yml; missing keys use built-in defaults.
+commands = ["plugins", "pl", "bukkit:pl", "bukkit:plugins"]
+
+# The intercepted plugins command is normally public; explicit denies
+# still hide its roots. The per-group policy is applied afterward.
+[command-permissions]
+plugins = "bukkit.command.plugins"
+pl = "bukkit.command.plugins"
+"bukkit:pl" = "bukkit.command.plugins"
+"bukkit:plugins" = "bukkit.command.plugins"
+
+[permissions]
+"bukkit.command.plugins" = "true"
+
+# `op-protection` de-ops an unlisted operator through the console dispatcher (`/deop`).
+[server]
+allow-console-commands = true
