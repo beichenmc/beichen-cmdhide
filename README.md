@@ -2,7 +2,7 @@
 
 Independent Rust/WASM command-visibility plugin for BeichenMC with Pl-Hide-Free-compatible config and per-group command hiding.
 
-Target runtime: **BeichenMC `v0.2.0-mc26.3`** (`beichenmc:plugin` WIT / `wasm32-wasip2`).
+Target runtime: **BeichenMC `v0.3.0-mc26.4`** (`beichenmc:plugin` WIT / `wasm32-wasip2`).
 
 ## Build
 
