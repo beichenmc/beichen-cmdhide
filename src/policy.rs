@@ -165,8 +165,8 @@ impl Config {
         let Some(main) = main else {
             return Policy::BlockList(BTreeSet::new());
         };
-        // Entries: the main group's, plus every inherited group's (transitively).
-        let mut entries: Vec<String> = main.commands.clone();
+        // Inherited entries (transitively, cycle-safe).
+        let mut inherited_entries: Vec<String> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
         seen.insert(main.name.to_ascii_lowercase());
         let mut queue: Vec<String> = main.inherited.clone();
@@ -175,20 +175,43 @@ impl Config {
                 continue;
             }
             if let Some(g) = self.groups.iter().find(|x| x.name.eq_ignore_ascii_case(&name)) {
-                entries.extend(g.commands.iter().cloned());
+                inherited_entries.extend(g.commands.iter().cloned());
                 queue.extend(g.inherited.iter().cloned());
             }
         }
         if main.commands.iter().any(|c| c == "*") {
-            Policy::BlockList(entries.iter().filter_map(|e| e.strip_prefix('!').map(str::to_ascii_lowercase)).collect())
+            let mut blocked: BTreeSet<String> = inherited_entries
+                .iter()
+                .filter_map(|e| e.strip_prefix('!').map(str::to_ascii_lowercase))
+                .collect();
+            for c in &main.commands {
+                if let Some(neg) = c.strip_prefix('!') {
+                    blocked.insert(neg.to_ascii_lowercase());
+                } else if c != "*" {
+                    // Explicit positive entry in main group unblocks an inherited `!cmd`.
+                    blocked.remove(&c.to_ascii_lowercase());
+                }
+            }
+            Policy::BlockList(blocked)
         } else {
-            Policy::AllowList(
-                entries
-                    .iter()
-                    .filter(|c| !c.starts_with('!') && c.as_str() != "*")
-                    .map(|c| c.to_ascii_lowercase())
-                    .collect(),
-            )
+            let mut allowed: BTreeSet<String> = inherited_entries
+                .iter()
+                .filter(|c| !c.starts_with('!') && c.as_str() != "*")
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            for e in &inherited_entries {
+                if let Some(neg) = e.strip_prefix('!') {
+                    allowed.remove(&neg.to_ascii_lowercase());
+                }
+            }
+            for c in &main.commands {
+                if let Some(neg) = c.strip_prefix('!') {
+                    allowed.remove(&neg.to_ascii_lowercase());
+                } else if c != "*" {
+                    allowed.insert(c.to_ascii_lowercase());
+                }
+            }
+            Policy::AllowList(allowed)
         }
     }
 
@@ -285,5 +308,36 @@ mod tests {
             assert!(is_version_alias_name(r), "{r}");
         }
         assert!(!is_version_alias_name("bukkit:about"));
+    }
+
+    #[test]
+    fn main_group_overrides_inherited_blocks_and_allows_without_cycling() {
+        let cfg = Config::from_yaml_over_defaults(
+            "groups:\n\
+             \x20 base_block:\n\
+             \x20   commands: ['*', '!me', '!ver']\n\
+             \x20   inherited-groups: []\n\
+             \x20 vip_block:\n\
+             \x20   commands: ['*', 'me']\n\
+             \x20   inherited-groups: [base_block]\n\
+             \x20 base_allow:\n\
+             \x20   commands: ['help', 'spawn', 'msg']\n\
+             \x20   inherited-groups: [sub_allow]\n\
+             \x20 sub_allow:\n\
+             \x20   commands: ['!spawn']\n\
+             \x20   inherited-groups: [base_allow]\n",
+        )
+        .expect("parse");
+
+        // Block-list child re-allows `me` while keeping `!ver` blocked.
+        let vip = cfg.policy_for(Some("vip_block"));
+        assert!(!vip.is_hidden("me"));
+        assert!(vip.is_hidden("ver"));
+
+        // Allow-list child excludes `spawn` inherited from `base_allow` and terminates on cycle.
+        let sub = cfg.policy_for(Some("sub_allow"));
+        assert!(!sub.is_hidden("help"));
+        assert!(!sub.is_hidden("msg"));
+        assert!(sub.is_hidden("spawn"));
     }
 }

@@ -3,7 +3,7 @@
 [package]
 name = "cmdhide"
 description = "Independent Rust/WASM command-visibility plugin for BeichenMC — per-group command hiding, customizable plugin list reply, and operator allow-list."
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT"
 publish = false

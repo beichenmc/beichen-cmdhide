@@ -110,12 +110,17 @@ fn apply(viewer: &str, group: Option<String>) {
 }
 
 /// Re-read the group of every online viewer and re-apply the ones that changed.
+/// When `op-protection` is enabled, also sweep online players in case someone was opped mid-session.
 fn regroup_all() {
+    let op_protection = with_state(|s| s.config.op_protection);
     for snapshot in player::online_players() {
         let group = player::primary_group(&snapshot.player);
         let changed = with_state(|s| s.viewers.get(&snapshot.player).is_none_or(|a| a.group != group));
         if changed {
             apply(&snapshot.player, group);
+        }
+        if op_protection {
+            check_operator(&snapshot.player);
         }
     }
 }
