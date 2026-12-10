@@ -59,6 +59,11 @@ impl Policy {
             Self::AllowList(allowed) => !allowed.contains(&name),
         }
     }
+
+    /// The roots of `roots` that this policy hides.
+    pub fn hidden_roots(&self, roots: &[String]) -> Vec<String> {
+        roots.iter().filter(|r| self.is_hidden(r)).cloned().collect()
+    }
 }
 
 impl Default for Config {
@@ -217,9 +222,9 @@ impl Config {
 
     /// The roots of `roots` (every command root the server knows) that the
     /// policy for `primary_group` hides.
+    #[cfg(test)]
     pub fn hidden_roots(&self, primary_group: Option<&str>, roots: &[String]) -> Vec<String> {
-        let policy = self.policy_for(primary_group);
-        roots.iter().filter(|r| policy.is_hidden(r)).cloned().collect()
+        self.policy_for(primary_group).hidden_roots(roots)
     }
 }
 

@@ -44,9 +44,11 @@ const POLICY_PERIOD_TICKS: u32 = 100;
 /// The vanilla `command.unknown.command` text, English (`command::unknown_command` on the host).
 const UNKNOWN_COMMAND: &str = "Unknown or incomplete command. See below for error";
 
-/// What is applied to one viewer: the group the hidden set was built from, and the set itself.
+/// What is applied to one viewer: the group the hidden set was built from, the compiled policy,
+/// and the hidden root set itself.
 struct Applied {
     group: Option<String>,
+    policy: policy::Policy,
     hidden: Vec<String>,
 }
 
@@ -85,17 +87,24 @@ fn chat_target(sender: &CommandSender) -> ChatTarget {
 }
 
 /// Whether the viewer's group hides the command root `name` (lowercase).
+/// Uses the cached viewer policy when available to avoid a per-command host lookup.
 fn group_hides(viewer: &str, name: &str) -> bool {
+    if let Some(hidden) = with_state(|s| s.viewers.get(viewer).map(|a| a.policy.is_hidden(name))) {
+        return hidden;
+    }
     let group = player::primary_group(viewer);
     with_state(|s| s.config.policy_for(group.as_deref()).is_hidden(name))
 }
 
-/// Make the hidden set of `viewer` match `group`: show the roots that no
-/// longer hide, hide the new ones. Each call resends the viewer's tree once.
-fn apply(viewer: &str, group: Option<String>) {
-    let roots = commands::root_names();
-    let hidden = with_state(|s| s.config.hidden_roots(group.as_deref(), &roots));
-    let previous = with_state(|s| s.viewers.get(viewer).map(|a| a.hidden.clone()).unwrap_or_default());
+/// Make the hidden set of `viewer` match `group` against an already-fetched `roots` list:
+/// show the roots that no longer hide, hide the new ones. Each call resends the viewer's tree once.
+fn apply_with_roots(viewer: &str, group: Option<String>, roots: &[String]) {
+    let (policy, hidden, previous) = with_state(|s| {
+        let policy = s.config.policy_for(group.as_deref());
+        let hidden = policy.hidden_roots(roots);
+        let previous = s.viewers.get(viewer).map(|a| a.hidden.clone()).unwrap_or_default();
+        (policy, hidden, previous)
+    });
     let added: Vec<String> = hidden.iter().filter(|h| !previous.contains(h)).cloned().collect();
     let removed: Vec<String> = previous.iter().filter(|h| !hidden.contains(h)).cloned().collect();
     if !removed.is_empty() {
@@ -105,23 +114,39 @@ fn apply(viewer: &str, group: Option<String>) {
         commands::hide_nodes(viewer, &added);
     }
     with_state(|s| {
-        s.viewers.insert(viewer.to_string(), Applied { group, hidden });
+        s.viewers.insert(viewer.to_string(), Applied { group, policy, hidden });
     });
+}
+
+/// Make the hidden set of `viewer` match `group`: show the roots that no
+/// longer hide, hide the new ones. Each call resends the viewer's tree once.
+fn apply(viewer: &str, group: Option<String>) {
+    let roots = commands::root_names();
+    apply_with_roots(viewer, group, &roots);
 }
 
 /// Re-read the group of every online viewer and re-apply the ones that changed.
 /// When `op-protection` is enabled, also sweep online players in case someone was opped mid-session.
+/// Hoists `commands::root_names()` once outside the loop (and skips it entirely when unchanged).
 fn regroup_all() {
     let op_protection = with_state(|s| s.config.op_protection);
+    let mut changed = Vec::new();
     for snapshot in player::online_players() {
         let group = player::primary_group(&snapshot.player);
-        let changed = with_state(|s| s.viewers.get(&snapshot.player).is_none_or(|a| a.group != group));
-        if changed {
-            apply(&snapshot.player, group);
-        }
+        let is_changed = with_state(|s| s.viewers.get(&snapshot.player).is_none_or(|a| a.group != group));
         if op_protection {
             check_operator(&snapshot.player);
         }
+        if is_changed {
+            changed.push((snapshot.player, group));
+        }
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let roots = commands::root_names();
+    for (viewer, group) in changed {
+        apply_with_roots(&viewer, group, &roots);
     }
 }
 
