@@ -48,8 +48,38 @@ const UNKNOWN_COMMAND: &str = "Unknown or incomplete command. See below for erro
 /// and the hidden root set itself.
 struct Applied {
     group: Option<String>,
+    /// Whether the bypass permission verdict applied when this was built.
+    bypass: bool,
     policy: policy::Policy,
     hidden: Vec<String>,
+}
+
+/// Permission verdict with explicit-deny precedence: an explicit `false`
+/// from the permission backend wins over grants, defaults and OP.
+fn perm_granted(viewer: &str, node: &str) -> bool {
+    player::explicit_permission(viewer, node) != Some(false) && player::has_permission(viewer, node)
+}
+
+/// Whether `viewer` bypasses group hiding via the configured node
+/// (`bypass-permission`, default `beichen.cmdhide.bypass` = `op`).
+/// An empty/blank `bypass-permission` disables bypass entirely.
+fn viewer_bypasses(viewer: &str) -> bool {
+    let Some(node) = with_state(|s| s.config.bypass_node().map(str::to_string)) else {
+        return false;
+    };
+    perm_granted(viewer, &node)
+}
+
+fn effective_policy(viewer: &str, group: Option<&str>) -> (bool, policy::Policy) {
+    let bypass = viewer_bypasses(viewer);
+    let policy = with_state(|s| {
+        if bypass {
+            policy::Policy::BlockList(Default::default())
+        } else {
+            s.config.policy_for(group)
+        }
+    });
+    (bypass, policy)
 }
 
 struct State {
@@ -93,14 +123,14 @@ fn group_hides(viewer: &str, name: &str) -> bool {
         return hidden;
     }
     let group = player::primary_group(viewer);
-    with_state(|s| s.config.policy_for(group.as_deref()).is_hidden(name))
+    effective_policy(viewer, group.as_deref()).1.is_hidden(name)
 }
 
 /// Make the hidden set of `viewer` match `group` against an already-fetched `roots` list:
 /// show the roots that no longer hide, hide the new ones. Each call resends the viewer's tree once.
 fn apply_with_roots(viewer: &str, group: Option<String>, roots: &[String]) {
+    let (bypass, policy) = effective_policy(viewer, group.as_deref());
     let (policy, hidden, previous) = with_state(|s| {
-        let policy = s.config.policy_for(group.as_deref());
         let hidden = policy.hidden_roots(roots);
         let previous = s.viewers.get(viewer).map(|a| a.hidden.clone()).unwrap_or_default();
         (policy, hidden, previous)
@@ -114,7 +144,7 @@ fn apply_with_roots(viewer: &str, group: Option<String>, roots: &[String]) {
         commands::hide_nodes(viewer, &added);
     }
     with_state(|s| {
-        s.viewers.insert(viewer.to_string(), Applied { group, policy, hidden });
+        s.viewers.insert(viewer.to_string(), Applied { group, bypass, policy, hidden });
     });
 }
 
@@ -133,7 +163,12 @@ fn regroup_all() {
     let mut changed = Vec::new();
     for snapshot in player::online_players() {
         let group = player::primary_group(&snapshot.player);
-        let is_changed = with_state(|s| s.viewers.get(&snapshot.player).is_none_or(|a| a.group != group));
+        let bypass = viewer_bypasses(&snapshot.player);
+        let is_changed = with_state(|s| {
+            s.viewers
+                .get(&snapshot.player)
+                .is_none_or(|a| a.group != group || a.bypass != bypass)
+        });
         if op_protection {
             check_operator(&snapshot.player);
         }
@@ -184,7 +219,15 @@ impl Guest for CmdHide {
                 log::log(log::Level::Warn, &format!("cmdhide: {CONFIG_FILE} unreadable ({e}), using the defaults"));
                 policy::Config::default()
             }),
-            None => policy::Config::default(),
+            None => {
+                // Materialize the generic starter config on first enable so
+                // the deployed group table is a file operators can edit
+                // (deployment tiers are added there, not in the defaults).
+                let cfg = policy::Config::default();
+                let template = cfg.default_yaml_template();
+                let _ = storage::write_file(CONFIG_FILE, template.as_bytes());
+                cfg
+            }
         };
         let poll_task = scheduler::run_task_timer(POLICY_PERIOD_TICKS, POLICY_PERIOD_TICKS);
         *STATE.lock() = Some(State {
@@ -211,7 +254,16 @@ impl Guest for CmdHide {
             Event::PlayerCommandPreprocess(mut e) => {
                 if let Some(viewer) = e.player.clone() {
                     let name = e.name.to_ascii_lowercase();
-                    if policy::is_plugin_list_name(&name) || policy::is_version_alias_name(&name) {
+                    // An explicit deny of the underlying node suppresses even
+                    // the fake list/version reply for typed lines.
+                    let list_denied = policy::is_plugin_list_name(&name)
+                        && player::explicit_permission(&viewer, "bukkit.command.plugins") == Some(false);
+                    let version_denied = policy::is_version_alias_name(&name)
+                        && player::explicit_permission(&viewer, "bukkit.command.version") == Some(false);
+                    if !list_denied
+                        && !version_denied
+                        && (policy::is_plugin_list_name(&name) || policy::is_version_alias_name(&name))
+                    {
                         // Answer plugin-list and version-alias roots for players regardless of group.
                         let reply = with_state(|s| legacy_to_json(&s.config.pl_message));
                         server::send_chat(&ChatTarget::Player(viewer), &reply);
@@ -265,6 +317,12 @@ impl Guest for CmdHide {
         if !policy::is_plugin_list_name(&name) {
             return false;
         }
+        if matches!(sender.kind, SenderKind::Player) {
+            let viewer = sender.player.as_deref().unwrap_or(&sender.name);
+            if player::explicit_permission(viewer, "bukkit.command.plugins") == Some(false) {
+                return false;
+            }
+        }
         let reply = with_state(|s| legacy_to_json(&s.config.pl_message));
         server::send_chat(&chat_target(&sender), &reply);
         true
@@ -280,7 +338,13 @@ impl Guest for CmdHide {
         }
     }
 
-    fn on_disable() {}
+    fn on_disable() {
+        if let Some(state) = STATE.lock().take() {
+            if state.poll_task != 0 {
+                scheduler::cancel_task(state.poll_task);
+            }
+        }
+    }
 
     fn on_tab_complete(_sender: CommandSender, _label: String, _args: Vec<String>) -> Vec<String> {
         Vec::new()

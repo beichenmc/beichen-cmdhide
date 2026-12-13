@@ -12,6 +12,10 @@ pl = "bukkit.command.plugins"
 
 [permissions]
 "bukkit.command.plugins" = "true"
+"bukkit.command.version" = "true"
+# Group-hiding bypass: operators hold it by default; an explicit deny in
+# the permission backend overrides the default (and OP) in the guest.
+"beichen.cmdhide.bypass" = "op"
 
 # `op-protection` de-ops an unlisted operator through the console dispatcher (`/deop`).
 [server]
