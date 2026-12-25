@@ -1,32 +1,31 @@
-# beichen-cmdhide
+# Beichen CmdHide
 
-Independent Rust/WASM command-visibility plugin for BeichenMC with Pl-Hide-Free-compatible config and per-group command hiding.
+Native Blood command visibility plugin for BeichenMC with group allow/deny rules, inheritance, tab filtering, and OP protection.
 
-Target runtime: **BeichenMC `v0.4.1-mc26.4`** (`beichenmc:plugin` WIT / `wasm32-wasip2`).
+**v1.0.0-alpha.1 · BeichenMC v1.0.0-alpha.1 · Linux x86_64 · MIT**
 
-## Configuration & permissions
+Controls command execution and tab-completion visibility through groups with inheritance, blocks plugin-list aliases (`/pl`, `/plugins`), and includes configurable OP-protection enforcement.
 
-`plugins/cmdhide/config.yml` is written on first enable from the generic built-in defaults. File `groups` merge over those defaults by name, so a deployment only defines its own tiers (for example a `default` group whose block list hides staff-only roots, tiers above it re-allowing specific roots by listing them positively, and a `bypass` group). Viewers holding the bypass permission (`bypass-permission`, default `beichen.cmdhide.bypass`, manifest default `op`) see every root regardless of group; an explicit deny of that node in the permission backend wins over OP and defaults. Group changes and bypass grant/revoke are re-applied within the 5 s policy sweep.
+Commands: `/cmdhide` (`/plhide`) with `status`, `group <add|info|inherit|set>`, `allow`, `deny`, `opprotect <on|off|status|kick|allow|remove>`, `plmessage`, and `reload`.
 
-## Build
+Native package: `xb_cmdhide` (live-reloadable, `caps: []`).
 
-```bash
-rustup target add wasm32-wasip2
-cargo build --release --target wasm32-wasip2
+## Install
+
+Download `xb_cmdhide.so` and `SHA256SUMS` from the [alpha release](https://github.com/beichenmc/beichen-cmdhide/releases/tag/v1.0.0-alpha.1). Run `sha256sum -c SHA256SUMS` in the download directory. With the server stopped, copy the verified libraries into `plugins/` and start BeichenMC with `--plugin-dir ./plugins`. Replace files with the same names rather than loading duplicate copies.
+
+Native plugins run in the server process. Only load trusted code. Back up your data and test in a separate server directory before migrating; this alpha does not guarantee feature or data compatibility with [Rust/WASM v0.5](https://github.com/beichenmc/beichen-cmdhide/tree/rust-v0.5).
+
+## Build and test
+
+Install [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang 16+ and GNU binutils. From the repository root:
+
+```sh
+./build.sh
 ```
 
-Output component: `target/wasm32-wasip2/release/cmdhide.wasm`
-
-### Host unit tests
-
-```bash
-cargo test --target x86_64-unknown-linux-gnu
-```
+This checks and tests the workspace, then writes the native libraries and checksums to `dist/`. The [BeichenMC SDK snapshot](https://github.com/beichenmc/beichenmc/tree/e2c9d90a37ef1d018fd225722fb59e318aa90fee/pkg/xb_api) is included in `vendor/` with `xb_math`. No engine checkout or Rust toolchain is required.
 
 ## Interoperability Notice
 
-This is an independent Rust implementation built for BeichenMC. No upstream source code is copied or bundled. Not affiliated with or endorsed by Pl-Hide-Free or its authors.
-
-## License
-
-MIT License (see `LICENSE`).
+This is an independent Blood implementation for BeichenMC. No third-party plugin source is bundled. Command and protocol names identify compatibility only; no affiliation or endorsement is implied.
